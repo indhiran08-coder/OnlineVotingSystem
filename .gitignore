@@ -1,0 +1,28 @@
+# ── Maven build output ──
+target/
+*.class
+
+# ── IDE metadata ──
+.idea/
+*.iml
+.eclipse
+.classpath
+.project
+.settings/
+*.vscode/
+
+# ── OS junk ──
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Uploaded candidate photos (keep folder, ignore files) ──
+src/main/webapp/images/candidates/*
+!src/main/webapp/images/candidates/.gitkeep
+
+# ── Logs ──
+*.log
+logs/
+
+# ── Sensitive / environment files ──
+# Remember to update DBConnection.java before committing
