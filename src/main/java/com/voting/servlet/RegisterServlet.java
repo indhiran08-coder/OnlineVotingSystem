@@ -1,18 +1,24 @@
 package com.voting.servlet;
 
 import com.voting.db.DBConnection;
+import com.voting.util.EmailService;
 
 import javax.servlet.ServletException;
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.*;
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.sql.*;
 
 /**
- * RegisterServlet – handles new voter registration (POST /RegisterServlet).
+ * RegisterServlet – validates registration form, sends an OTP email,
+ * then redirects to the OTP verification page.
+ * The user record is NOT inserted until OTP is verified.
  */
 @WebServlet("/RegisterServlet")
 public class RegisterServlet extends HttpServlet {
+
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp)
@@ -63,29 +69,51 @@ public class RegisterServlet extends HttpServlet {
             return;
         }
 
-        /* ── Persist to DB ── */
-        String sql = "INSERT INTO users (name, email, password, age, voter_id, gender) VALUES (?,?,?,?,?,?)";
-
+        /* ── Check for existing email / voter_id before sending OTP ── */
+        String checkSql = "SELECT id FROM users WHERE email=? OR voter_id=?";
         try (Connection con = DBConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-
-            ps.setString(1, name);
-            ps.setString(2, email);
-            ps.setString(3, password);   // NOTE: hash passwords in production!
-            ps.setInt   (4, age);
-            ps.setString(5, voterId);
-            ps.setString(6, gender);
-            ps.executeUpdate();
-
-            resp.sendRedirect("login.jsp?registered=1");
-
-        } catch (SQLIntegrityConstraintViolationException e) {
-            req.setAttribute("error", "Email or Voter ID already registered.");
-            req.getRequestDispatcher("register.jsp").forward(req, resp);
+             PreparedStatement ps = con.prepareStatement(checkSql)) {
+            ps.setString(1, email);
+            ps.setString(2, voterId);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) {
+                req.setAttribute("error", "Email or Voter ID is already registered.");
+                req.getRequestDispatcher("register.jsp").forward(req, resp);
+                return;
+            }
         } catch (SQLException e) {
             req.setAttribute("error", "Database error: " + e.getMessage());
             req.getRequestDispatcher("register.jsp").forward(req, resp);
+            return;
         }
+
+        /* ── Generate 6-digit OTP ── */
+        String otp = String.format("%06d", RANDOM.nextInt(1_000_000));
+
+        /* ── Send OTP email ── */
+        try {
+            EmailService.sendOtp(email, otp);
+        } catch (Exception e) {
+            req.setAttribute("error",
+                "Could not send verification email. Please check your email address and try again. ("
+                + e.getMessage() + ")");
+            req.getRequestDispatcher("register.jsp").forward(req, resp);
+            return;
+        }
+
+        /* ── Store pending registration + OTP in session ── */
+        HttpSession session = req.getSession(true);
+        session.setAttribute("pending_name",     name);
+        session.setAttribute("pending_email",    email);
+        session.setAttribute("pending_password", password);
+        session.setAttribute("pending_age",      age);
+        session.setAttribute("pending_voter_id", voterId);
+        session.setAttribute("pending_gender",   gender);
+        session.setAttribute("otp_code",         otp);
+        session.setAttribute("otp_expiry",       System.currentTimeMillis() + 10 * 60 * 1000L); // 10 min
+        session.setAttribute("otp_attempts",     0);
+
+        resp.sendRedirect("VerifyOtpServlet");
     }
 
     @Override
